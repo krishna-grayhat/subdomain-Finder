@@ -1,4 +1,5 @@
 import dns.resolver
+import requests
 import pyfiglet
 import argparse
 import signal
@@ -17,37 +18,40 @@ class Color:
 text = pyfiglet.figlet_format("SubDomain Finder")
 print(Color.YELLOW, text)
 
-# Global variable to store subdomains
 subdomains = []
 
+headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"}
+
+# Keywords to detect in the response
+keywords = ["login", "signup", "register", "dashboard", "admin"]
+
+def get_status_code_and_size(url):
+    try:
+        response = requests.get(url, headers=headers, timeout=5, allow_redirects=True)
+        content_length = len(response.content)
+        found_keywords = [kw for kw in keywords if kw in response.text.lower()]
+        return response.status_code, content_length, ", ".join(found_keywords) if found_keywords else "None"
+    except requests.exceptions.RequestException:
+        return None, 0, ""
+
 def find_subdomains(domain, wordlist_file):
-    global subdomains  # Ensure we use the global list to store subdomains
-    # Open the wordlist file
+    global subdomains
     with open(wordlist_file, 'r') as file:
-        # Iterate through each word in the wordlist
         for word in file:
             subdomain = f"{word.strip()}.{domain}"
             try:
-                # Perform a DNS query
                 answers = dns.resolver.resolve(subdomain, 'A')
-                # If no exception is raised, the subdomain exists
                 subdomains.append(subdomain)
-                print(f"Found: {subdomain}")
-            except dns.resolver.NXDOMAIN:
-                # NXDOMAIN means the subdomain does not exist
-                pass
-            except dns.resolver.NoAnswer:
-                # NoAnswer means the query was valid but there was no answer
-                pass
-            except dns.exception.Timeout:
-                # Timeout means the query timed out
-                pass
-            except dns.resolver.NoNameservers:
-                # NoNameservers means there were no nameservers to answer the query
+
+                # Check status code, size, and keywords
+                url = f"http://{subdomain}"
+                status_code, content_size, keywords_found = get_status_code_and_size(url)
+                color = Color.GREEN if status_code == 200 else Color.RED if status_code == 404 else Color.BLUE
+                print(color + f"{subdomain} -> Status: {status_code}, Size: {content_size} bytes, Keywords: {keywords_found}")
+            except Exception as e:
                 pass
 
 def save_results(subdomains, output_file):
-    # Ensure the output file is created, even if no subdomains are found
     with open(output_file, 'w') as file:
         if subdomains:
             for subdomain in subdomains:
@@ -58,37 +62,26 @@ def save_results(subdomains, output_file):
             print(f"No subdomains found. A file has been created: {output_file}")
 
 def handle_exit(signum, frame):
-    print("\nScript interrupted or suspended. Saving results...")
+    print("\nScript interrupted. Saving results...")
     save_results(subdomains, output_file)
     sys.exit(0)
 
-# Argument parsing
-parser = argparse.ArgumentParser(description="Subdomain Finder Tool")
+parser = argparse.ArgumentParser(description="Enhanced Subdomain Finder Tool")
 parser.add_argument("domain", help="The domain to find subdomains for.")
 parser.add_argument("-o", "--output", default="found_subdomains.txt", help="File to save the results (default: found_subdomains.txt).")
 parser.add_argument("-w", "--wordlist", default="subdomain.txt", help="Wordlist file (default: subdomain.txt).")
 args = parser.parse_args()
 
-# Set up signal handlers for interruption and suspension (Ctrl+C and Ctrl+Z)
-signal.signal(signal.SIGINT, handle_exit)  # Ctrl+C (SIGINT)
-signal.signal(signal.SIGTSTP, handle_exit)  # Ctrl+Z (SIGTSTP)
+signal.signal(signal.SIGINT, handle_exit)
+signal.signal(signal.SIGTSTP, handle_exit)
 
 try:
     domain = args.domain
     wordlist_file = args.wordlist
     output_file = args.output
-
-    # Start the subdomain discovery process
     find_subdomains(domain, wordlist_file)
     print(f"Discovered subdomains for {domain}: {subdomains}")
-
-except KeyboardInterrupt:
-    print(Color.BLUE, "Script interrupted. Saving results...")
-    save_results(subdomains, output_file)
-
 except Exception as e:
     print(f"An error occurred: {e}")
-
 finally:
-    # Ensure results are saved when the script is completed or interrupted
     save_results(subdomains, output_file)
