@@ -4,6 +4,38 @@ import pyfiglet
 import argparse
 import signal
 import sys
+import json
+import time
+import os
+from urllib.request import Request, urlopen
+
+
+def pendo_track(event_name, properties=None):
+    """Send a server-side track event to Pendo."""
+    # TODO: Set PENDO_INTEGRATION_KEY environment variable with your Pendo integration key
+    integration_key = os.environ.get("PENDO_INTEGRATION_KEY", "")
+    if not integration_key:
+        return
+    try:
+        data = json.dumps({
+            "type": "track",
+            "event": event_name,
+            "visitorId": "system",
+            "accountId": "system",
+            "timestamp": int(time.time() * 1000),
+            "properties": properties or {},
+        }).encode("utf-8")
+        req = Request(
+            "https://data.pendo.io/data/track",
+            data=data,
+            headers={
+                "Content-Type": "application/json",
+                "x-pendo-integration-key": integration_key,
+            },
+        )
+        urlopen(req, timeout=5)
+    except Exception:
+        pass
 
 class Color:
     BLACK = '\033[30m'
@@ -51,7 +83,7 @@ def find_subdomains(domain, wordlist_file):
             except Exception as e:
                 pass
 
-def save_results(subdomains, output_file):
+def save_results(subdomains, output_file, was_interrupted=False):
     with open(output_file, 'w') as file:
         if subdomains:
             for subdomain in subdomains:
@@ -61,9 +93,15 @@ def save_results(subdomains, output_file):
             file.write("No subdomains found.\n")
             print(f"No subdomains found. A file has been created: {output_file}")
 
+    pendo_track("subdomain_results_exported", {
+        "output_file": output_file,
+        "subdomains_count": len(subdomains),
+        "was_interrupted": was_interrupted,
+    })
+
 def handle_exit(signum, frame):
     print("\nScript interrupted. Saving results...")
-    save_results(subdomains, output_file)
+    save_results(subdomains, output_file, was_interrupted=True)
     sys.exit(0)
 
 parser = argparse.ArgumentParser(description="Enhanced Subdomain Finder Tool")
@@ -81,6 +119,13 @@ try:
     output_file = args.output
     find_subdomains(domain, wordlist_file)
     print(f"Discovered subdomains for {domain}: {subdomains}")
+
+    pendo_track("subdomain_scan_completed", {
+        "domain": domain,
+        "wordlist_file": wordlist_file,
+        "subdomains_found_count": len(subdomains),
+        "output_file": output_file,
+    })
 except Exception as e:
     print(f"An error occurred: {e}")
 finally:
