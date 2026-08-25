@@ -4,6 +4,7 @@ import pyfiglet
 import argparse
 import signal
 import sys
+import pendo_track
 
 class Color:
     BLACK = '\033[30m'
@@ -19,6 +20,8 @@ text = pyfiglet.figlet_format("SubDomain Finder")
 print(Color.YELLOW, text)
 
 subdomains = []
+was_interrupted = False
+_results_exported = False
 
 headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"}
 
@@ -51,7 +54,15 @@ def find_subdomains(domain, wordlist_file):
             except Exception as e:
                 pass
 
+    pendo_track.track("subdomain_scan_completed", {
+        "target_domain": domain,
+        "wordlist_file": wordlist_file,
+        "subdomains_found_count": len(subdomains),
+        "was_interrupted": False,
+    })
+
 def save_results(subdomains, output_file):
+    global _results_exported
     with open(output_file, 'w') as file:
         if subdomains:
             for subdomain in subdomains:
@@ -61,8 +72,24 @@ def save_results(subdomains, output_file):
             file.write("No subdomains found.\n")
             print(f"No subdomains found. A file has been created: {output_file}")
 
+    if not _results_exported:
+        _results_exported = True
+        pendo_track.track("subdomain_results_exported", {
+            "output_file": output_file,
+            "subdomains_exported_count": len(subdomains),
+            "was_interrupted": was_interrupted,
+        })
+
 def handle_exit(signum, frame):
+    global was_interrupted
+    was_interrupted = True
     print("\nScript interrupted. Saving results...")
+    pendo_track.track("subdomain_scan_completed", {
+        "target_domain": domain,
+        "wordlist_file": wordlist_file,
+        "subdomains_found_count": len(subdomains),
+        "was_interrupted": True,
+    })
     save_results(subdomains, output_file)
     sys.exit(0)
 
