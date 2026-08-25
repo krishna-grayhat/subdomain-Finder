@@ -4,6 +4,10 @@ import pyfiglet
 import argparse
 import signal
 import sys
+import json
+import urllib.request
+import time
+import os
 
 class Color:
     BLACK = '\033[30m'
@@ -19,6 +23,31 @@ text = pyfiglet.figlet_format("SubDomain Finder")
 print(Color.YELLOW, text)
 
 subdomains = []
+
+def _pendo_track(event, properties=None):
+    integration_key = os.environ.get("PENDO_INTEGRATION_KEY")
+    if not integration_key:
+        return
+    try:
+        payload = json.dumps({
+            "type": "track",
+            "event": event,
+            "visitorId": "system",
+            "accountId": "system",
+            "timestamp": int(time.time() * 1000),
+            "properties": properties or {}
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            "https://data.pendo.io/data/track",
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "x-pendo-integration-key": integration_key
+            }
+        )
+        urllib.request.urlopen(req, timeout=5)
+    except Exception:
+        pass
 
 headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"}
 
@@ -51,7 +80,13 @@ def find_subdomains(domain, wordlist_file):
             except Exception as e:
                 pass
 
-def save_results(subdomains, output_file):
+    _pendo_track("subdomain_scan_completed", {
+        "target_domain": domain,
+        "wordlist_file": wordlist_file,
+        "subdomains_found_count": len(subdomains)
+    })
+
+def save_results(subdomains, output_file, triggered_by="scan_complete"):
     with open(output_file, 'w') as file:
         if subdomains:
             for subdomain in subdomains:
@@ -61,9 +96,15 @@ def save_results(subdomains, output_file):
             file.write("No subdomains found.\n")
             print(f"No subdomains found. A file has been created: {output_file}")
 
+    _pendo_track("subdomain_results_exported", {
+        "output_file": output_file,
+        "subdomains_exported_count": len(subdomains),
+        "triggered_by": triggered_by
+    })
+
 def handle_exit(signum, frame):
     print("\nScript interrupted. Saving results...")
-    save_results(subdomains, output_file)
+    save_results(subdomains, output_file, triggered_by="signal_interrupt")
     sys.exit(0)
 
 parser = argparse.ArgumentParser(description="Enhanced Subdomain Finder Tool")
